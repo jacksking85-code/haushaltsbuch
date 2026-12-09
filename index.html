@@ -112,6 +112,21 @@
   .suche { margin-bottom: 8px; }
   .mehr { width: 100%; margin-top: 8px; padding: 10px; border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; font: inherit; color: var(--text-primary); cursor: pointer; }
 
+  /* Kategorien */
+  .kats { max-width: 640px; margin: 0 auto; }
+  .katgruppe { font-size: 13px; font-weight: 700; color: var(--text-secondary); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .03em; }
+  .katzeile { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 10px 4px; border: 0;
+    border-bottom: 1px solid var(--line); background: none; font: inherit; color: var(--text-primary); text-align: left; cursor: pointer; }
+  .katzeile:hover { background: var(--surface-2); }
+  .katzeile.aus { color: var(--text-secondary); }
+  .katzeile.aus > span:first-child { text-decoration: line-through; }
+  .katzeile .anz { color: var(--text-secondary); font-size: 13px; white-space: nowrap; }
+  .knoepfe { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .knoepfe button { flex: 1; min-width: 120px; border: 1px solid var(--line); border-radius: 10px; padding: 11px; font: inherit; font-weight: 600;
+    background: var(--surface-2); color: var(--text-primary); cursor: pointer; }
+  .knoepfe button.haupt { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .knoepfe button.gefahr { color: var(--neg); }
+
   @media (max-width: 760px) {
     .kpis { grid-template-columns: 1fr 1fr; }
     .kpi .v { font-size: 20px; }
@@ -126,6 +141,7 @@
   <nav>
     <button data-seite="erfassen" class="aktiv">Erfassen</button>
     <button data-seite="dashboard">Dashboard</button>
+    <button data-seite="kategorien">Kategorien</button>
   </nav>
 </header>
 
@@ -203,6 +219,35 @@
       </div>
     </div>
   </section>
+  <section id="seite-kategorien" class="kats" hidden>
+    <div class="karte">
+      <div class="segment" id="katTypWahl">
+        <button data-typ="A" class="aktiv">Ausgaben</button>
+        <button data-typ="E">Einnahmen</button>
+      </div>
+      <h2 id="katFormTitel">Neue Kategorie</h2>
+      <label for="katName">Name</label>
+      <input id="katName" placeholder="z. B. Haustier" autocomplete="off">
+      <div id="katBereichBox">
+        <label for="katBereich">Bereich (Oberbegriff im Dashboard)</label>
+        <input id="katBereich" list="bereichListe" placeholder="Bereich wählen oder neu eintippen" autocomplete="off">
+        <datalist id="bereichListe"></datalist>
+      </div>
+      <div class="knoepfe">
+        <button class="haupt" id="katSpeichern">Hinzufügen</button>
+        <button id="katAusblenden" hidden></button>
+        <button class="gefahr" id="katLoeschen" hidden>Löschen</button>
+        <button id="katAbbrechen" hidden>Abbrechen</button>
+      </div>
+      <div class="fehler" id="katFehler"></div>
+      <p class="hinweis" id="katHinweis" hidden></p>
+    </div>
+    <div class="karte">
+      <h2>Bestehende Kategorien</h2>
+      <div class="hinweis">Antippen zum Umbenennen, Verschieben oder Ausblenden.</div>
+      <div id="katListe"></div>
+    </div>
+  </section>
 </main>
 
 <div class="toast" id="toast"><span id="toastText"></span><button id="toastUndo">Rückgängig</button></div>
@@ -230,7 +275,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     if (!ses) return zeigeLogin();
     $('abmelden').hidden = false;
     try {
-      var k = await sb.from('kategorien').select('name,typ,gruppe').eq('aktiv', true).order('sortierung');
+      var k = await sb.from('kategorien').select('id,name,typ,gruppe,sortierung,aktiv').order('sortierung').order('id');
       if (k.error) throw k.error;
       var alle = [], von = 0;
       while (true) {
@@ -239,9 +284,17 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
         alle = alle.concat(r.data); if (r.data.length < 1000) break; von += 1000;
       }
       alle.forEach(function (b) { b.betrag = Number(b.betrag); b.notiz = b.notiz || ''; });
-      D = { kategorien: { einnahmen: k.data.filter(function (x) { return x.typ === 'E'; }), ausgaben: k.data.filter(function (x) { return x.typ === 'A'; }) }, buchungen: alle };
+      D = { alleKat: k.data, buchungen: alle }; katAufteilen();
       init();
     } catch (e) { $('lade').hidden = false; $('lade').textContent = 'Fehler beim Laden: ' + e.message; }
+  }
+  function katAufteilen() {
+    D.kategorien = {
+      einnahmen: D.alleKat.filter(function (x) { return x.typ === 'E' && x.aktiv; }),
+      ausgaben: D.alleKat.filter(function (x) { return x.typ === 'A' && x.aktiv; })
+    };
+    gruppeVon = {};
+    D.alleKat.forEach(function (x) { if (x.typ === 'A') gruppeVon[x.name.toLowerCase()] = x.gruppe; });
   }
   function zeigeLogin() {
     $('lade').hidden = true; $('seite-login').hidden = false;
@@ -263,14 +316,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
   function init() {
     $('lade').hidden = true;
-    gruppeVon = {};
-    D.kategorien.ausgaben.forEach(function (k) { gruppeVon[k.name.toLowerCase()] = k.gruppe; });
     $('datum').value = heute();
     baueKategorien(); baueTexte(); zeigeZuletzt();
     $('jahrWahl').innerHTML = jahre().map(function (j) { return '<option>' + j + '</option>'; }).join('');
     $('jahrWahl').value = String(new Date().getFullYear());
     zeitraumOptionen(true);
-    zeigeSeite(location.hash === '#dashboard' ? 'dashboard' : 'erfassen');
+    zeigeSeite({ '#dashboard': 'dashboard', '#kategorien': 'kategorien' }[location.hash] || 'erfassen');
   }
   function zeitraumOptionen(aktuell) {
     var J = $('jahrWahl').value, zs = $('zeitraum');
@@ -287,7 +338,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     document.querySelectorAll('nav button').forEach(function (b) { b.classList.toggle('aktiv', b.dataset.seite === s); });
     $('seite-erfassen').hidden = s !== 'erfassen';
     $('seite-dashboard').hidden = s !== 'dashboard';
+    $('seite-kategorien').hidden = s !== 'kategorien';
     if (s === 'dashboard') dashboard();
+    if (s === 'kategorien') { katNeu(); katListe(); }
   }
 
   // ---------- Erfassen ----------
@@ -364,8 +417,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
   function fehler(t) { $('fehler').textContent = t; }
 
   var toastTimer;
-  function toast(t) {
+  function toast(t, ohneUndo) {
     $('toastText').textContent = t; $('toast').style.display = 'flex';
+    $('toastUndo').style.display = ohneUndo ? 'none' : '';
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { $('toast').style.display = 'none'; }, 7000);
   }
   $('toastUndo').onclick = function () {
@@ -374,8 +428,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     sb.from('buchungen').delete().eq('id', b.id).then(function (r) {
       if (r.error) return toast(r.error.message);
       D.buchungen = D.buchungen.filter(function (x) { return x !== b; }); letzte = null;
-      zeigeZuletzt(); baueTexte(); toast('Buchung entfernt'); $('toastUndo').style.display = 'none';
-      setTimeout(function () { $('toastUndo').style.display = ''; }, 7000);
+      zeigeZuletzt(); baueTexte(); toast('Buchung entfernt', true);
     });
   };
 
@@ -507,6 +560,122 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('buchListe').innerHTML = bs.slice(0, listeLimit).map(zeile).join('') || '<li class="hinweis">Keine Buchungen gefunden</li>';
     $('mehr').hidden = bs.length <= listeLimit;
   }
+
+  // ---------- Kategorien ----------
+  var katTyp = 'A', katEdit = null;
+  document.querySelectorAll('#katTypWahl button').forEach(function (b) {
+    b.onclick = function () {
+      katTyp = b.dataset.typ;
+      document.querySelectorAll('#katTypWahl button').forEach(function (x) { x.classList.toggle('aktiv', x === b); });
+      katNeu(); katListe();
+    };
+  });
+  function katAnzahl(k) { return D.buchungen.filter(function (b) { return b.typ === k.typ && b.kategorie === k.name; }).length; }
+  function bereiche() {
+    var r = [];
+    D.alleKat.forEach(function (k) { if (k.typ === 'A' && r.indexOf(k.gruppe) < 0) r.push(k.gruppe); });
+    return r;
+  }
+  function katListe() {
+    var ks = D.alleKat.filter(function (k) { return k.typ === katTyp; }), html = '', grp = null;
+    if (katTyp === 'A') {
+      var reihe = bereiche();
+      ks = ks.slice().sort(function (a, b) { return reihe.indexOf(a.gruppe) - reihe.indexOf(b.gruppe) || a.sortierung - b.sortierung || a.id - b.id; });
+    }
+    ks.forEach(function (k) {
+      if (katTyp === 'A' && k.gruppe !== grp) { grp = k.gruppe; html += '<div class="katgruppe">' + esc(grp) + '</div>'; }
+      var n = katAnzahl(k);
+      html += '<button class="katzeile' + (k.aktiv ? '' : ' aus') + '" data-id="' + k.id + '"><span>' + esc(k.name) + '</span><span class="anz">' +
+        (k.aktiv ? '' : 'ausgeblendet · ') + n + (n === 1 ? ' Buchung' : ' Buchungen') + '</span></button>';
+    });
+    $('katListe').innerHTML = html || '<div class="hinweis">Noch keine Kategorien</div>';
+    $('katListe').querySelectorAll('.katzeile').forEach(function (el) {
+      el.onclick = function () { katBearbeiten(D.alleKat.find(function (k) { return k.id === Number(el.dataset.id); })); };
+    });
+    $('bereichListe').innerHTML = bereiche().map(function (g) { return '<option value="' + esc(g) + '">'; }).join('');
+  }
+  function katNeu() {
+    katEdit = null;
+    $('katFormTitel').textContent = katTyp === 'A' ? 'Neue Ausgaben-Kategorie' : 'Neue Einnahmen-Kategorie';
+    $('katName').value = ''; $('katBereich').value = '';
+    $('katBereichBox').hidden = katTyp === 'E';
+    $('katSpeichern').textContent = 'Hinzufügen';
+    $('katAusblenden').hidden = $('katLoeschen').hidden = $('katAbbrechen').hidden = true;
+    $('katHinweis').hidden = true; $('katFehler').textContent = '';
+  }
+  function katBearbeiten(k) {
+    katEdit = k;
+    $('katFormTitel').textContent = 'Kategorie bearbeiten';
+    $('katName').value = k.name; $('katBereich').value = k.gruppe;
+    $('katBereichBox').hidden = k.typ === 'E';
+    $('katSpeichern').textContent = 'Änderung speichern';
+    var n = katAnzahl(k);
+    $('katAusblenden').hidden = false; $('katAusblenden').textContent = k.aktiv ? 'Ausblenden' : 'Wieder einblenden';
+    $('katLoeschen').hidden = n > 0; $('katAbbrechen').hidden = false;
+    $('katHinweis').hidden = false;
+    $('katHinweis').textContent = n > 0
+      ? 'Diese Kategorie hat ' + n + ' Buchungen. Beim Umbenennen werden alle mitgeändert. „Ausblenden“ nimmt sie aus der Auswahl beim Erfassen, die alten Buchungen bleiben im Dashboard.'
+      : 'Diese Kategorie hat noch keine Buchungen und kann gelöscht werden.';
+    $('katFehler').textContent = '';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    $('katName').focus();
+  }
+  $('katAbbrechen').onclick = katNeu;
+  function katFertig(text) { katAufteilen(); baueKategorien(); vorschlagen(); katNeu(); katListe(); toast(text, true); }
+  $('katSpeichern').onclick = async function () {
+    var name = $('katName').value.trim().replace(/\s+/g, ' ');
+    var gruppe = katTyp === 'E' ? 'Einnahmen' : $('katBereich').value.trim().replace(/\s+/g, ' ');
+    if (!name) return $('katFehler').textContent = 'Bitte einen Namen eingeben.';
+    if (!gruppe) return $('katFehler').textContent = 'Bitte einen Bereich wählen oder eintippen.';
+    var gleich = D.alleKat.find(function (k) { return k.typ === katTyp && k.name.toLowerCase() === name.toLowerCase() && k !== katEdit; });
+    if (gleich) return $('katFehler').textContent = 'Diese Kategorie gibt es schon' + (gleich.aktiv ? '.' : ' (ausgeblendet). Tippe sie unten an, um sie wieder einzublenden.');
+    // vorhandene Schreibweise eines Bereichs übernehmen
+    var vorh = bereiche().find(function (g) { return g.toLowerCase() === gruppe.toLowerCase(); });
+    if (vorh) gruppe = vorh;
+    $('katSpeichern').disabled = true; $('katFehler').textContent = '';
+    try {
+      if (!katEdit) {
+        var imBereich = D.alleKat.filter(function (k) { return k.typ === katTyp && k.gruppe === gruppe; });
+        var sort = (imBereich.length ? imBereich : D.alleKat).reduce(function (m, k) { return Math.max(m, k.sortierung); }, 0) + (imBereich.length ? 0 : 1);
+        var r = await sb.from('kategorien').insert({ name: name, typ: katTyp, gruppe: gruppe, sortierung: sort }).select('id,name,typ,gruppe,sortierung,aktiv').single();
+        if (r.error) throw r.error;
+        D.alleKat.push(r.data);
+        katFertig('Kategorie „' + name + '“ hinzugefügt');
+      } else {
+        var k = katEdit, alt = k.name, sortNeu = k.sortierung;
+        if (gruppe !== k.gruppe) {
+          var ziel = D.alleKat.filter(function (x) { return x.typ === k.typ && x.gruppe === gruppe; });
+          sortNeu = (ziel.length ? ziel : D.alleKat).reduce(function (m, x) { return Math.max(m, x.sortierung); }, 0) + (ziel.length ? 0 : 1);
+        }
+        var r2 = await sb.from('kategorien').update({ name: name, gruppe: gruppe, sortierung: sortNeu }).eq('id', k.id);
+        if (r2.error) throw r2.error;
+        if (name !== alt) {
+          var r3 = await sb.from('buchungen').update({ kategorie: name }).eq('typ', k.typ).eq('kategorie', alt);
+          if (r3.error) throw r3.error;
+          D.buchungen.forEach(function (b) { if (b.typ === k.typ && b.kategorie === alt) b.kategorie = name; });
+          zeigeZuletzt();
+        }
+        k.name = name; k.gruppe = gruppe; k.sortierung = sortNeu;
+        katFertig('Kategorie gespeichert');
+      }
+    } catch (e) { $('katFehler').textContent = 'Speichern fehlgeschlagen: ' + e.message; }
+    $('katSpeichern').disabled = false;
+  };
+  $('katAusblenden').onclick = async function () {
+    var k = katEdit; if (!k) return;
+    var r = await sb.from('kategorien').update({ aktiv: !k.aktiv }).eq('id', k.id);
+    if (r.error) return $('katFehler').textContent = 'Fehlgeschlagen: ' + r.error.message;
+    k.aktiv = !k.aktiv;
+    katFertig(k.aktiv ? 'Kategorie wieder eingeblendet' : 'Kategorie ausgeblendet');
+  };
+  $('katLoeschen').onclick = async function () {
+    var k = katEdit; if (!k || katAnzahl(k) > 0) return;
+    if (!confirm('Kategorie „' + k.name + '“ wirklich löschen?')) return;
+    var r = await sb.from('kategorien').delete().eq('id', k.id);
+    if (r.error) return $('katFehler').textContent = 'Löschen fehlgeschlagen: ' + r.error.message;
+    D.alleKat = D.alleKat.filter(function (x) { return x !== k; });
+    katFertig('Kategorie gelöscht');
+  };
 
   window.addEventListener('resize', function () { if (D && !$('seite-dashboard').hidden) monatsChart(Number($('zeitraum').value)); });
   laden();
