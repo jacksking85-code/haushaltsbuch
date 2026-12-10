@@ -148,6 +148,16 @@
   .dateiknopf input { display: none; }
   .hbar[data-k] { cursor: pointer; }
 
+  /* Aufteilen */
+  .splitkopf { display: flex; justify-content: space-between; align-items: baseline; margin: 12px 0 4px; }
+  .splitkopf label { margin: 0; }
+  .splitzeile { display: grid; grid-template-columns: 1fr 110px auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+  .splitzeile input { text-align: right; }
+  .splitzeile .mini { border: 1px solid var(--line); background: var(--surface-2); color: var(--text-primary); border-radius: 8px; padding: 8px 9px; font: inherit; font-size: 13px; cursor: pointer; }
+  .rest { display: flex; justify-content: space-between; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-weight: 600; margin-top: 4px; }
+  .rest.offen { color: var(--neg); }
+  .rest.ok { color: var(--pos); }
+
   /* Kategorien */
   .kats { max-width: 640px; margin: 0 auto; }
   .katgruppe { font-size: 13px; font-weight: 700; color: var(--text-secondary); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .03em; }
@@ -205,8 +215,13 @@
       <input id="text" list="textListe" placeholder="z. B. Billa Plus" autocomplete="off">
       <datalist id="textListe"></datalist>
       <div class="chips" id="vorschlaege"></div>
-      <label for="kategorie">Kategorie</label>
-      <div class="katfeld">
+      <div class="splitkopf"><label for="kategorie" id="katLabel">Kategorie</label><button type="button" class="link" id="splitAn">Auf mehrere Kategorien aufteilen</button></div>
+      <div id="splitBox" hidden>
+        <div id="splitZeilen"></div>
+        <button type="button" class="link" id="splitPlus" style="padding:6px 0;color:var(--accent);font-weight:600">+ weitere Kategorie</button>
+        <div class="rest" id="splitRest"></div>
+      </div>
+      <div class="katfeld" id="katFeld">
         <input id="kategorie" placeholder="Tippen zum Suchen, z. B. tank" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="katpop" id="katPop" hidden></div>
       </div>
@@ -329,7 +344,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
       if (k.error) throw k.error;
       var alle = [], von = 0;
       while (true) {
-        var r = await sb.from('buchungen').select('id,datum,typ,betrag,text,kategorie,notiz,belege').order('datum').order('id').range(von, von + 999);
+        var r = await sb.from('buchungen').select('id,datum,typ,betrag,text,kategorie,notiz,belege,split_id').order('datum').order('id').range(von, von + 999);
         if (r.error) throw r.error;
         alle = alle.concat(r.data); if (r.data.length < 1000) break; von += 1000;
       }
@@ -399,6 +414,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
       typ = b.dataset.typ;
       document.querySelectorAll('#typWahl button').forEach(function (x) { x.classList.toggle('aktiv', x === b); });
       baueKategorien(); baueTexte(); vorschlagen();
+      if (splitAktiv) splitAus();
     };
   });
 
@@ -485,31 +501,101 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
   }
   $('text').addEventListener('input', function () { $('kategorie').value = ''; vorschlagen(); });
 
-  $('speichern').onclick = function () {
-    var betrag = Number($('betrag').value.replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, ''));
-    if (/^\d+\.\d{1,2}$/.test($('betrag').value.trim())) betrag = Number($('betrag').value.trim());
-    var b = { typ: typ, betrag: betrag, text: $('text').value.trim(), kategorie: $('kategorie').value, datum: $('datum').value, notiz: $('notiz').value.trim() };
-    if (!(b.betrag > 0)) return fehler('Bitte einen Betrag eingeben.');
-    if (!b.text) return fehler('Bitte Händler oder Buchungstext eingeben.');
-    if (!b.kategorie) return fehler('Bitte eine Kategorie wählen.');
-    var kk = katFinde(b.kategorie);
-    if (!kk) return fehler('Die Kategorie „' + b.kategorie + '“ gibt es nicht. Bitte aus der Liste wählen oder im Reiter „Kategorien“ anlegen.');
-    b.kategorie = kk.name;
+  function zahl(t) {
+    t = String(t || '').trim().replace(/\s/g, '').replace('€', '');
+    if (/^-?\d+\.\d{1,2}$/.test(t)) return Number(t);
+    return Number(t.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, ''));
+  }
+  function rund(x) { return Math.round(x * 100) / 100; }
+  function katOptionen(t, gewaehlt) {
+    var ks = t === 'E' ? D.kategorien.einnahmen : D.kategorien.ausgaben, html = '<option value="">Kategorie wählen …</option>', grp = null;
+    if (gewaehlt && !ks.some(function (k) { return k.name === gewaehlt; })) html += '<option selected>' + esc(gewaehlt) + '</option>';
+    ks.forEach(function (k) {
+      if (t === 'A' && k.gruppe !== grp) { if (grp !== null) html += '</optgroup>'; grp = k.gruppe; html += '<optgroup label="' + esc(grp) + '">'; }
+      html += '<option' + (k.name === gewaehlt ? ' selected' : '') + ' value="' + esc(k.name) + '">' + esc(k.name) + '</option>';
+    });
+    return html + (grp !== null ? '</optgroup>' : '');
+  }
+
+  // ---------- Aufteilen ----------
+  var splitAktiv = false;
+  function splitZeile(kat, betrag) {
+    var d = document.createElement('div'); d.className = 'splitzeile';
+    d.innerHTML = '<select aria-label="Kategorie">' + katOptionen(typ, kat || '') + '</select>' +
+      '<input class="num" inputmode="decimal" placeholder="0,00" aria-label="Betrag" value="' + (betrag ? String(betrag).replace('.', ',') : '') + '">' +
+      '<span style="display:flex;gap:4px"><button type="button" class="mini" title="Restbetrag übernehmen">Rest</button><button type="button" class="mini" title="Entfernen">×</button></span>';
+    var knoepfe = d.querySelectorAll('button');
+    knoepfe[0].onclick = function () { var inp = d.querySelector('input'); var r = splitRestBetrag() + (zahl(inp.value) || 0); inp.value = r > 0 ? rund(r).toFixed(2).replace('.', ',') : ''; splitRestZeigen(); };
+    knoepfe[1].onclick = function () { d.remove(); if (!$('splitZeilen').children.length) splitAus(); else splitRestZeigen(); };
+    d.querySelector('input').oninput = splitRestZeigen;
+    $('splitZeilen').appendChild(d);
+  }
+  function splitTeile() {
+    return Array.prototype.map.call($('splitZeilen').children, function (d) {
+      return { kategorie: d.querySelector('select').value, betrag: rund(zahl(d.querySelector('input').value) || 0) };
+    });
+  }
+  function splitRestBetrag() { return rund((zahl($('betrag').value) || 0) - splitTeile().reduce(function (s, t) { return s + t.betrag; }, 0)); }
+  function splitRestZeigen() {
+    if (!splitAktiv) return;
+    var r = splitRestBetrag();
+    $('splitRest').className = 'rest ' + (Math.abs(r) < 0.005 ? 'ok' : 'offen');
+    $('splitRest').innerHTML = Math.abs(r) < 0.005 ? '<span>Alles aufgeteilt</span><span>✓</span>' :
+      '<span>' + (r > 0 ? 'Noch aufzuteilen' : 'Zu viel aufgeteilt') + '</span><span class="num">' + eur.format(Math.abs(r)) + '</span>';
+  }
+  function splitAn() {
+    splitAktiv = true;
+    $('splitBox').hidden = false; $('katFeld').hidden = true; $('vorschlaege').hidden = true; $('splitAn').hidden = true;
+    $('katLabel').textContent = 'Aufteilung';
+    $('splitZeilen').innerHTML = '';
+    var k = katFinde($('kategorie').value);
+    splitZeile(k ? k.name : '', ''); splitZeile('', '');
+    splitRestZeigen();
+  }
+  function splitAus() {
+    splitAktiv = false;
+    $('splitBox').hidden = true; $('katFeld').hidden = false; $('vorschlaege').hidden = false; $('splitAn').hidden = false;
+    $('katLabel').textContent = 'Kategorie'; $('splitZeilen').innerHTML = '';
+  }
+  $('splitAn').onclick = splitAn;
+  $('splitPlus').onclick = function () { splitZeile('', ''); splitRestZeigen(); };
+  $('betrag').addEventListener('input', splitRestZeigen);
+
+  $('speichern').onclick = async function () {
+    var betrag = rund(zahl($('betrag').value));
+    var kopf = { typ: typ, text: $('text').value.trim(), datum: $('datum').value, notiz: $('notiz').value.trim() };
+    if (!(betrag > 0)) return fehler('Bitte einen Betrag eingeben.');
+    if (!kopf.text) return fehler('Bitte Händler oder Buchungstext eingeben.');
+    if (!kopf.datum) return fehler('Bitte ein Datum wählen.');
+    var teile;
+    if (splitAktiv) {
+      teile = splitTeile().filter(function (t) { return t.kategorie || t.betrag; });
+      if (teile.some(function (t) { return !t.kategorie; })) return fehler('Bitte bei jeder Zeile eine Kategorie wählen.');
+      if (teile.some(function (t) { return !(t.betrag > 0); })) return fehler('Bitte bei jeder Zeile einen Betrag eingeben.');
+      var r = splitRestBetrag();
+      if (Math.abs(r) >= 0.005) return fehler(r > 0 ? 'Es sind noch ' + eur.format(r) + ' nicht aufgeteilt.' : 'Es ist ' + eur.format(-r) + ' zu viel aufgeteilt.');
+    } else {
+      if (!$('kategorie').value) return fehler('Bitte eine Kategorie wählen.');
+      var kk = katFinde($('kategorie').value);
+      if (!kk) return fehler('Die Kategorie „' + $('kategorie').value + '“ gibt es nicht. Bitte aus der Liste wählen oder im Reiter „Kategorien“ anlegen.');
+      teile = [{ kategorie: kk.name, betrag: betrag }];
+    }
     fehler('');
     $('speichern').disabled = true; $('speichern').textContent = 'Speichert …';
-    b.betrag = Math.round(b.betrag * 100) / 100;
-    sb.from('buchungen').insert({ datum: b.datum, typ: b.typ, betrag: b.betrag, text: b.text, kategorie: b.kategorie, notiz: b.notiz || null }).select('id').single().then(function (r) {
-      if (r.error) { fehler('Speichern fehlgeschlagen: ' + r.error.message); return fertig(); }
-      b.id = r.data.id; b.belege = [];
-      D.buchungen.push(b); letzte = b;
-      var dateien = Array.prototype.slice.call($('belegWahl').files);
-      $('belegWahl').value = ''; belegKnopfText();
-      if (dateien.length) belegeHochladen(b, dateien).then(function () { zeigeZuletzt(); }).catch(function (e) { toast('Beleg konnte nicht gespeichert werden: ' + e.message, true); });
-      $('betrag').value = ''; $('notiz').value = ''; $('text').value = ''; $('kategorie').value = '';
-      vorschlagen(); baueTexte(); zeigeZuletzt();
-      toast((b.typ === 'E' ? 'Einnahme ' : 'Ausgabe ') + eur.format(b.betrag) + ' gespeichert');
-      fertig(); $('betrag').focus();
-    });
+    var splitId = teile.length > 1 ? (crypto.randomUUID ? crypto.randomUUID() : null) : null;
+    var zeilen = teile.map(function (t) { return { datum: kopf.datum, typ: kopf.typ, betrag: t.betrag, text: kopf.text, kategorie: t.kategorie, notiz: kopf.notiz || null, split_id: splitId }; });
+    var r2 = await sb.from('buchungen').insert(zeilen).select('id,datum,typ,betrag,text,kategorie,notiz,belege,split_id');
+    if (r2.error) { fehler('Speichern fehlgeschlagen: ' + r2.error.message); return fertig(); }
+    var neu = r2.data.map(function (b) { b.betrag = Number(b.betrag); b.notiz = b.notiz || ''; b.belege = b.belege || []; return b; });
+    D.buchungen = D.buchungen.concat(neu); letzte = neu;
+    var dateien = Array.prototype.slice.call($('belegWahl').files);
+    $('belegWahl').value = ''; belegKnopfText();
+    if (dateien.length) belegeHochladen(neu, dateien).then(function () { zeigeZuletzt(); }).catch(function (e) { toast('Beleg konnte nicht gespeichert werden: ' + e.message, true); });
+    $('betrag').value = ''; $('notiz').value = ''; $('text').value = ''; $('kategorie').value = '';
+    if (splitAktiv) splitAus();
+    vorschlagen(); baueTexte(); zeigeZuletzt();
+    toast((typ === 'E' ? 'Einnahme ' : 'Ausgabe ') + eur.format(betrag) + ' gespeichert' + (neu.length > 1 ? ' (' + neu.length + ' Kategorien)' : ''));
+    fertig(); $('betrag').focus();
     function fertig() { $('speichern').disabled = false; $('speichern').textContent = 'Speichern'; }
   };
   function fehler(t) { $('fehler').textContent = t; }
@@ -522,18 +608,14 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
   }
   $('toastUndo').onclick = function () {
     if (!letzte) return;
-    var b = letzte;
-    sb.from('buchungen').delete().eq('id', b.id).then(function (r) {
-      if (r.error) return toast(r.error.message);
-      D.buchungen = D.buchungen.filter(function (x) { return x !== b; }); letzte = null;
-      if (b.belege && b.belege.length) sb.storage.from('belege').remove(b.belege);
-      zeigeZuletzt(); baueTexte(); toast('Buchung entfernt', true);
-    });
+    var weg = letzte; letzte = null;
+    buchungenLoeschen(weg).then(function () { zeigeZuletzt(); baueTexte(); toast('Buchung entfernt', true); })
+      .catch(function (e) { toast(e.message, true); });
   };
 
   function zeile(b) {
     return '<li data-id="' + b.id + '"><span class="t">' + esc(b.text) + (b.belege && b.belege.length ? ' <span class="clip">📎' + (b.belege.length > 1 ? b.belege.length : '') + '</span>' : '') + '</span><span class="b num ' + b.typ + '">' + (b.typ === 'E' ? '+' : '−') + eur.format(b.betrag) +
-      '</span><span class="k">' + esc(b.kategorie) + (b.notiz ? ' · ' + esc(b.notiz) : '') + '</span><span class="d num">' + datDe(b.datum) + '</span></li>';
+      '</span><span class="k">' + esc(b.kategorie) + (b.split_id ? ' · geteilt' : '') + (b.notiz ? ' · ' + esc(b.notiz) : '') + '</span><span class="d num">' + datDe(b.datum) + '</span></li>';
   }
   function zeigeZuletzt() {
     $('zuletzt').innerHTML = D.buchungen.slice().sort(function (a, b) { return (b.id || 0) - (a.id || 0); }).slice(0, 8).map(zeile).join('') || '<li class="hinweis">Noch keine Buchungen</li>';
@@ -826,17 +908,69 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
       '<dt>Datum</dt><dd class="num">' + datDe(b.datum) + b.datum.slice(0, 4) + '</dd>' +
       '<dt>Kategorie</dt><dd>' + esc(b.kategorie) + '</dd>' +
       (b.notiz ? '<dt>Notiz</dt><dd>' + esc(b.notiz) + '</dd>' : '') + '</dl>' +
+      (b.split_id ? splitInfo(b) : '') +
+      '<div class="knoepfe" style="margin-top:4px"><button class="haupt" id="bBearbeiten">Bearbeiten</button><button class="gefahr" id="bLoeschen">Löschen</button></div>' +
       '<h2 style="font-size:15px;margin:16px 0 0">Belege</h2><div class="belege" id="belegListe">' +
       (b.belege.length ? '' : '<div class="hinweis">Noch kein Beleg abgelegt.</div>') + '</div>' +
       '<label class="dateiknopf">📎 Beleg hinzufügen (Foto oder PDF)<input type="file" id="belegNeu" accept="image/*,application/pdf" multiple></label>' +
       '<div class="fehler" id="belegFehler"></div>';
     sheetAuf(b.text, html, zurueck);
     if (b.belege.length) zeigeBelege(b);
+    $('bBearbeiten').onclick = function () { bearbeiten(b, zurueck); };
+    $('bLoeschen').onclick = async function () {
+      if (!confirm('Diese Buchung (' + eur.format(b.betrag) + ', ' + b.text + ') wirklich löschen?')) return;
+      try { await buchungenLoeschen([b]); } catch (e) { return $('belegFehler').textContent = 'Löschen fehlgeschlagen: ' + e.message; }
+      nachAenderung(); toast('Buchung gelöscht', true);
+      if (zurueck) zurueck(); else sheetZu();
+    };
     $('belegNeu').onchange = function () {
       var f = Array.prototype.slice.call(this.files); if (!f.length) return;
       $('belegFehler').textContent = 'Wird hochgeladen …';
       belegeHochladen(b, f).then(function () { zeigeBuchung(b, zurueck); zeigeZuletzt(); toast('Beleg gespeichert', true); })
         .catch(function (e) { $('belegFehler').textContent = 'Hochladen fehlgeschlagen: ' + e.message; });
+    };
+  }
+  function splitInfo(b) {
+    var teile = D.buchungen.filter(function (x) { return x.split_id === b.split_id; });
+    var sum = teile.reduce(function (s, x) { return s + x.betrag; }, 0);
+    return '<p class="hinweis" style="margin:0 0 10px">Teil eines aufgeteilten Einkaufs über ' + eur.format(sum) + ': ' +
+      teile.map(function (x) { return esc(x.kategorie) + ' ' + eur.format(x.betrag); }).join(', ') + '</p>';
+  }
+  function nachAenderung() {
+    katAufteilen(); zeigeZuletzt(); baueTexte();
+    if (!$('seite-dashboard').hidden) dashboard();
+  }
+  function bearbeiten(b, zurueck) {
+    var html = '<div class="segment" id="eTyp"><button data-typ="A"' + (b.typ === 'A' ? ' class="aktiv"' : '') + '>Ausgabe</button><button data-typ="E"' + (b.typ === 'E' ? ' class="aktiv"' : '') + '>Einnahme</button></div>' +
+      '<label for="eBetrag">Betrag (€)</label><input id="eBetrag" class="num" inputmode="decimal" value="' + b.betrag.toFixed(2).replace('.', ',') + '">' +
+      '<label for="eText">Händler / Buchungstext</label><input id="eText" value="' + esc(b.text) + '">' +
+      '<label for="eKat">Kategorie</label><select id="eKat">' + katOptionen(b.typ, b.kategorie) + '</select>' +
+      '<div class="zeile2"><div><label for="eDatum">Datum</label><input id="eDatum" type="date" value="' + b.datum + '"></div>' +
+      '<div><label for="eNotiz">Notiz</label><input id="eNotiz" value="' + esc(b.notiz) + '"></div></div>' +
+      (b.split_id ? '<p class="hinweis">Diese Buchung ist Teil eines aufgeteilten Einkaufs. Geändert wird nur dieser Teil.</p>' : '') +
+      '<div class="knoepfe"><button class="haupt" id="eSpeichern">Änderung speichern</button><button id="eAbbrechen">Abbrechen</button></div><div class="fehler" id="eFehler"></div>';
+    sheetAuf('Buchung bearbeiten', html, function () { zeigeBuchung(b, zurueck); });
+    var eTyp = b.typ;
+    $('eTyp').querySelectorAll('button').forEach(function (k) {
+      k.onclick = function () {
+        eTyp = k.dataset.typ;
+        $('eTyp').querySelectorAll('button').forEach(function (x) { x.classList.toggle('aktiv', x === k); });
+        $('eKat').innerHTML = katOptionen(eTyp, '');
+      };
+    });
+    $('eAbbrechen').onclick = function () { zeigeBuchung(b, zurueck); };
+    $('eSpeichern').onclick = async function () {
+      var neu = { typ: eTyp, betrag: rund(zahl($('eBetrag').value)), text: $('eText').value.trim(), kategorie: $('eKat').value, datum: $('eDatum').value, notiz: $('eNotiz').value.trim() };
+      if (!(neu.betrag > 0)) return $('eFehler').textContent = 'Bitte einen gültigen Betrag eingeben.';
+      if (!neu.text) return $('eFehler').textContent = 'Bitte Händler oder Buchungstext eingeben.';
+      if (!neu.kategorie) return $('eFehler').textContent = 'Bitte eine Kategorie wählen.';
+      if (!neu.datum) return $('eFehler').textContent = 'Bitte ein Datum wählen.';
+      $('eSpeichern').disabled = true;
+      var r = await sb.from('buchungen').update({ typ: neu.typ, betrag: neu.betrag, text: neu.text, kategorie: neu.kategorie, datum: neu.datum, notiz: neu.notiz || null }).eq('id', b.id);
+      if (r.error) { $('eSpeichern').disabled = false; return $('eFehler').textContent = 'Speichern fehlgeschlagen: ' + r.error.message; }
+      Object.assign(b, neu);
+      nachAenderung(); toast('Buchung geändert', true);
+      zeigeBuchung(b, zurueck);
     };
   }
   async function zeigeBelege(b) {
@@ -854,8 +988,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
         var neu = b.belege.filter(function (x) { return x !== k.dataset.pfad; });
         var u = await sb.from('buchungen').update({ belege: neu }).eq('id', b.id);
         if (u.error) return $('belegFehler').textContent = 'Löschen fehlgeschlagen: ' + u.error.message;
-        await sb.storage.from('belege').remove([k.dataset.pfad]);
-        b.belege = neu; zeigeZuletzt(); k.closest('.beleg').remove();
+        b.belege = neu; dateienFreigeben([k.dataset.pfad], []); zeigeZuletzt(); k.closest('.beleg').remove();
         if (!b.belege.length) $('belegListe').innerHTML = '<div class="hinweis">Noch kein Beleg abgelegt.</div>';
       };
     });
@@ -877,6 +1010,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     });
   }
   async function belegeHochladen(b, dateien) {
+    var bs = Array.isArray(b) ? b : [b]; b = bs[0];
     var neu = [];
     for (var i = 0; i < dateien.length; i++) {
       var d = await verkleinern(dateien[i]);
@@ -887,10 +1021,25 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
       if (r.error) throw r.error;
       neu.push(pfad);
     }
-    var alle = b.belege.concat(neu);
-    var u = await sb.from('buchungen').update({ belege: alle }).eq('id', b.id);
-    if (u.error) throw u.error;
-    b.belege = alle;
+    for (var j = 0; j < bs.length; j++) {
+      var alle = bs[j].belege.concat(neu);
+      var u = await sb.from('buchungen').update({ belege: alle }).eq('id', bs[j].id);
+      if (u.error) throw u.error;
+      bs[j].belege = alle;
+    }
+  }
+  // Datei nur löschen, wenn keine andere Buchung (z. B. Teil eines aufgeteilten Einkaufs) sie noch verwendet
+  function dateienFreigeben(pfade, ausser) {
+    var rest = pfade.filter(function (p) { return !D.buchungen.some(function (x) { return ausser.indexOf(x) < 0 && x.belege.indexOf(p) >= 0; }); });
+    if (rest.length) sb.storage.from('belege').remove(rest);
+  }
+  async function buchungenLoeschen(bs) {
+    var ids = bs.map(function (b) { return b.id; });
+    var r = await sb.from('buchungen').delete().in('id', ids);
+    if (r.error) throw r.error;
+    var pfade = [].concat.apply([], bs.map(function (b) { return b.belege || []; }));
+    D.buchungen = D.buchungen.filter(function (x) { return bs.indexOf(x) < 0; });
+    dateienFreigeben(pfade, []);
   }
   function belegKnopfText() {
     var n = $('belegWahl').files.length;
