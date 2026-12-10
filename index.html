@@ -344,6 +344,10 @@
 <script type="module">
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+if (!/^https:\/\//.test(SUPABASE_URL || '') || !SUPABASE_KEY || /HIER_/.test(SUPABASE_KEY)) {
+  document.getElementById('lade').innerHTML = '<b>Fast geschafft!</b><br>Die App ist noch nicht mit deiner Datenbank verbunden. Bitte trage in der Datei <code>config.js</code> deine Supabase-Adresse und deinen Schlüssel ein (Anleitung, Schritt 4).';
+  throw new Error('config.js ist noch nicht ausgefüllt');
+}
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 (function () {
