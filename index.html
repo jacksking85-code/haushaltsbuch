@@ -112,6 +112,16 @@
   .suche { margin-bottom: 8px; }
   .mehr { width: 100%; margin-top: 8px; padding: 10px; border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; font: inherit; color: var(--text-primary); cursor: pointer; }
 
+  .katfeld { position: relative; }
+  .katpop { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 10; max-height: 300px; overflow-y: auto;
+    background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  .katpop button { display: flex; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; padding: 11px 12px;
+    font: inherit; color: var(--text-primary); text-align: left; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .katpop button:last-child { border-bottom: 0; }
+  .katpop button.markiert, .katpop button:hover { background: var(--surface-2); }
+  .katpop button small { color: var(--text-secondary); white-space: nowrap; }
+  .katpop .leer { padding: 11px 12px; color: var(--text-secondary); font-size: 13px; }
+
   /* Kategorien */
   .kats { max-width: 640px; margin: 0 auto; }
   .katgruppe { font-size: 13px; font-weight: 700; color: var(--text-secondary); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .03em; }
@@ -170,7 +180,10 @@
       <datalist id="textListe"></datalist>
       <div class="chips" id="vorschlaege"></div>
       <label for="kategorie">Kategorie</label>
-      <select id="kategorie"></select>
+      <div class="katfeld">
+        <input id="kategorie" placeholder="Tippen zum Suchen, z. B. tank" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div class="katpop" id="katPop" hidden></div>
+      </div>
       <div class="zeile2">
         <div><label for="datum">Datum</label><input id="datum" type="date"></div>
         <div><label for="notiz">Notiz (optional)</label><input id="notiz" placeholder="z. B. Artikel"></div>
@@ -352,20 +365,63 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     };
   });
 
-  function baueKategorien() {
-    var sel = $('kategorie'), alt = sel.value, html = '<option value="">Kategorie wählen …</option>';
-    if (typ === 'E') {
-      html += D.kategorien.einnahmen.map(function (k) { return '<option>' + esc(k.name) + '</option>'; }).join('');
-    } else {
-      var gruppen = {}, reihe = [];
-      D.kategorien.ausgaben.forEach(function (k) { if (!gruppen[k.gruppe]) { gruppen[k.gruppe] = []; reihe.push(k.gruppe); } gruppen[k.gruppe].push(k.name); });
-      reihe.forEach(function (g) {
-        html += '<optgroup label="' + esc(g) + '">' + gruppen[g].map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('') + '</optgroup>';
-      });
-    }
-    sel.innerHTML = html;
-    if (alt && Array.prototype.some.call(sel.options, function (o) { return o.value === alt; })) sel.value = alt;
+  // Kategorie-Feld mit Suche (Autovervollständigung)
+  var katMarkiert = 0;
+  function katListeAktuell() { return typ === 'E' ? D.kategorien.einnahmen : D.kategorien.ausgaben; }
+  function katFinde(v) {
+    v = (v || '').trim().toLowerCase();
+    return katListeAktuell().find(function (k) { return k.name.toLowerCase() === v; });
   }
+  function baueKategorien() {
+    var f = $('kategorie'), k = katFinde(f.value);
+    f.value = k ? k.name : '';
+    $('katPop').hidden = true;
+  }
+  function katTreffer() {
+    var q = $('kategorie').value.trim().toLowerCase(), ks = katListeAktuell();
+    if (!q || katFinde(q)) return ks;
+    var w = q.split(/\s+/);
+    return ks.filter(function (k) { var h = (k.name + ' ' + k.gruppe).toLowerCase(); return w.every(function (x) { return h.indexOf(x) >= 0; }); })
+      .sort(function (a, b) { return (a.name.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.name.toLowerCase().indexOf(q) === 0 ? 0 : 1); });
+  }
+  function katPopZeigen() {
+    var t = katTreffer();
+    katMarkiert = Math.min(katMarkiert, Math.max(t.length - 1, 0));
+    $('katPop').innerHTML = t.map(function (k, i) {
+      return '<button type="button" data-n="' + esc(k.name) + '"' + (i === katMarkiert ? ' class="markiert"' : '') + '><span>' + esc(k.name) + '</span>' +
+        (k.typ === 'A' ? '<small>' + esc(k.gruppe) + '</small>' : '') + '</button>';
+    }).join('') || '<div class="leer">Keine passende Kategorie. Neue Kategorien legst du im Reiter „Kategorien“ an.</div>';
+    $('katPop').hidden = false;
+    $('katPop').querySelectorAll('button').forEach(function (b) {
+      b.onmousedown = function (e) { e.preventDefault(); katWaehlen(b.dataset.n); };
+    });
+    var m = $('katPop').querySelector('.markiert'); if (m) m.scrollIntoView({ block: 'nearest' });
+  }
+  function katWaehlen(n) { $('kategorie').value = n; $('katPop').hidden = true; vorschlagen(); }
+  var katVorher = '';
+  $('kategorie').addEventListener('focus', function () {
+    katVorher = $('kategorie').value; $('kategorie').value = '';
+    $('kategorie').placeholder = katVorher ? 'Bisher: ' + katVorher + ' (tippen zum Ändern)' : 'Tippen zum Suchen, z. B. tank';
+    katMarkiert = 0; katPopZeigen();
+  });
+  $('kategorie').addEventListener('input', function () { katMarkiert = 0; katPopZeigen(); });
+  $('kategorie').addEventListener('blur', function () {
+    $('katPop').hidden = true;
+    $('kategorie').placeholder = 'Tippen zum Suchen, z. B. tank';
+    if (!$('kategorie').value.trim()) $('kategorie').value = katVorher;
+    var k = katFinde($('kategorie').value);
+    if (k) $('kategorie').value = k.name;
+    else { var t = katTreffer(); if ($('kategorie').value.trim() && t.length === 1) $('kategorie').value = t[0].name; }
+    vorschlagen();
+  });
+  $('kategorie').addEventListener('keydown', function (e) {
+    if ($('katPop').hidden) return;
+    var t = katTreffer();
+    if (e.key === 'ArrowDown') { katMarkiert = Math.min(katMarkiert + 1, t.length - 1); katPopZeigen(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { katMarkiert = Math.max(katMarkiert - 1, 0); katPopZeigen(); e.preventDefault(); }
+    else if (e.key === 'Enter') { if (t[katMarkiert]) { katWaehlen(t[katMarkiert].name); e.preventDefault(); $('datum').focus(); } }
+    else if (e.key === 'Escape') { $('katPop').hidden = true; }
+  });
 
   function baueTexte() {
     var z = {};
@@ -387,11 +443,10 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     if (text && top.length && !$('kategorie').value) $('kategorie').value = top[0];
     $('vorschlaege').innerHTML = top.map(function (k) { return '<button type="button" class="chip' + ($('kategorie').value === k ? ' aktiv' : '') + '">' + esc(k) + '</button>'; }).join('');
     $('vorschlaege').querySelectorAll('.chip').forEach(function (c) {
-      c.onclick = function () { $('kategorie').value = c.textContent; vorschlagen(); };
+      c.onclick = function () { katWaehlen(c.textContent); };
     });
   }
   $('text').addEventListener('input', function () { $('kategorie').value = ''; vorschlagen(); });
-  $('kategorie').addEventListener('change', vorschlagen);
 
   $('speichern').onclick = function () {
     var betrag = Number($('betrag').value.replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, ''));
@@ -400,6 +455,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     if (!(b.betrag > 0)) return fehler('Bitte einen Betrag eingeben.');
     if (!b.text) return fehler('Bitte Händler oder Buchungstext eingeben.');
     if (!b.kategorie) return fehler('Bitte eine Kategorie wählen.');
+    var kk = katFinde(b.kategorie);
+    if (!kk) return fehler('Die Kategorie „' + b.kategorie + '“ gibt es nicht. Bitte aus der Liste wählen oder im Reiter „Kategorien“ anlegen.');
+    b.kategorie = kk.name;
     fehler('');
     $('speichern').disabled = true; $('speichern').textContent = 'Speichert …';
     b.betrag = Math.round(b.betrag * 100) / 100;
