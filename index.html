@@ -158,6 +158,34 @@
   .rest.offen { color: var(--neg); }
   .rest.ok { color: var(--pos); }
 
+  /* Übersicht (Tabelle wie im Excel) */
+  .tabwrap { overflow: auto; max-height: calc(100vh - 210px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface-1); }
+  table.ueb { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: 100%; }
+  .ueb th, .ueb td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  .ueb thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2); font-weight: 700; }
+  .ueb th:first-child, .ueb td:first-child { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--surface-1); max-width: 190px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
+  .ueb thead th:first-child { z-index: 3; background: var(--surface-2); }
+  .ueb td.k { padding-left: 22px; }
+  .ueb tr.ber td { font-weight: 700; background: var(--surface-2); }
+  .ueb tr.abschnitt td { font-weight: 700; font-size: 14px; background: var(--surface-1); padding-top: 16px; color: var(--accent); }
+  .ueb tr.summe td { font-weight: 700; border-top: 2px solid var(--text-secondary); }
+  .ueb tr.saldo td { font-weight: 700; font-size: 14px; }
+  .ueb td.null { color: var(--line); }
+  .ueb td.ges { font-weight: 700; border-left: 1px solid var(--line); }
+  .ueb td.klick { cursor: pointer; }
+  .ueb td.klick:hover { background: var(--surface-2); text-decoration: underline; }
+  .ueb tr.ber td:first-child { cursor: pointer; }
+  .schalter { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+  .schalter input { width: auto; }
+  main.breit { max-width: 1700px; }
+  .ueb tr.abschnitt td { border-right: 0; }
+  @media (max-width: 760px) {
+    .ueb th:first-child, .ueb td:first-child { max-width: 130px; }
+    .ueb th, .ueb td { padding: 6px 8px; }
+    nav { overflow-x: auto; scrollbar-width: none; }
+    nav button { flex: none; padding-left: 10px; padding-right: 10px; }
+  }
+
   /* Kategorien */
   .kats { max-width: 640px; margin: 0 auto; }
   .katgruppe { font-size: 13px; font-weight: 700; color: var(--text-secondary); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .03em; }
@@ -191,6 +219,7 @@
   <nav>
     <button data-seite="erfassen" class="aktiv">Erfassen</button>
     <button data-seite="dashboard">Dashboard</button>
+    <button data-seite="uebersicht">Übersicht</button>
     <button data-seite="suche">Suche</button>
     <button data-seite="kategorien">Kategorien</button>
   </nav>
@@ -281,6 +310,16 @@
       </div>
     </div>
   </section>
+  <section id="seite-uebersicht" hidden>
+    <div class="filter">
+      <select id="uJahr" aria-label="Jahr"></select>
+      <label class="schalter"><input type="checkbox" id="uLeer"> leere Kategorien zeigen</label>
+      <label class="schalter"><input type="checkbox" id="uNurBereiche"> nur Bereiche</label>
+      <span class="hinweis">Betrag antippen zeigt die Buchungen dazu.</span>
+    </div>
+    <div class="tabwrap"><table class="ueb num" id="uTabelle"></table></div>
+  </section>
+
   <section id="seite-suche" class="kats" hidden>
     <div class="karte">
       <input id="sText" type="search" placeholder="z. B. Billa, Tanken, Geschenk …" autocomplete="off" style="font-size:17px">
@@ -411,7 +450,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('jahrWahl').innerHTML = jahre().map(function (j) { return '<option>' + j + '</option>'; }).join('');
     $('jahrWahl').value = String(new Date().getFullYear());
     zeitraumOptionen(true);
-    zeigeSeite({ '#dashboard': 'dashboard', '#kategorien': 'kategorien', '#suche': 'suche' }[location.hash] || 'erfassen');
+    zeigeSeite({ '#dashboard': 'dashboard', '#kategorien': 'kategorien', '#suche': 'suche', '#uebersicht': 'uebersicht' }[location.hash] || 'erfassen');
   }
   function zeitraumOptionen(aktuell) {
     var J = $('jahrWahl').value, zs = $('zeitraum');
@@ -430,6 +469,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('seite-dashboard').hidden = s !== 'dashboard';
     $('seite-kategorien').hidden = s !== 'kategorien';
     $('seite-suche').hidden = s !== 'suche';
+    $('seite-uebersicht').hidden = s !== 'uebersicht';
+    document.querySelector('main').classList.toggle('breit', s === 'uebersicht');
+    if (s === 'uebersicht') { uebJahre(); uebersicht(); }
     if (s === 'suche') { sucheJahre(); suchen(); setTimeout(function () { $('sText').focus(); }, 50); }
     if (s === 'dashboard') dashboard();
     if (s === 'kategorien') { katNeu(); katListe(); }
@@ -951,12 +993,106 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
       if (b.typ !== t) return false;
       return bereich ? (gruppeVon[b.kategorie.toLowerCase()] || 'Ohne Zuordnung') === bereich : b.kategorie === kat;
     }).sort(function (a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : (b.id || 0) - (a.id || 0); });
-    var sum = bs.reduce(function (s, b) { return s + b.betrag; }, 0);
-    var html = '<p class="hinweis" style="margin:0 0 10px">' + esc(zeitraumText()) + ' · ' + bs.length + (bs.length === 1 ? ' Buchung' : ' Buchungen') +
-      ' · Summe <b class="num" style="color:var(--text-primary)">' + eur.format(sum) + '</b></p>' +
-      '<ul class="liste">' + (bs.map(zeile).join('') || '<li class="hinweis">Keine Buchungen</li>') + '</ul>';
     letzteUebersicht = function () { zeigeKategorie(kat, t, bereich); };
-    sheetAuf(bereich ? 'Bereich: ' + bereich : kat, html);
+    zeigeListe(bereich ? 'Bereich: ' + bereich : kat, zeitraumText(), bs);
+  }
+  function zeigeListe(titel, untertitel, bs) {
+    var sum = bs.reduce(function (s, b) { return s + (b.typ === 'E' ? b.betrag : -b.betrag); }, 0);
+    var nurA = bs.every(function (b) { return b.typ === 'A'; });
+    var html = '<p class="hinweis" style="margin:0 0 10px">' + esc(untertitel) + ' · ' + bs.length + (bs.length === 1 ? ' Buchung' : ' Buchungen') +
+      ' · Summe <b class="num" style="color:var(--text-primary)">' + eur.format(nurA ? -sum : sum) + '</b></p>' +
+      '<ul class="liste">' + (bs.map(zeile).join('') || '<li class="hinweis">Keine Buchungen</li>') + '</ul>';
+    sheetAuf(titel, html);
+  }
+  function neuesteZuerst(a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : (b.id || 0) - (a.id || 0); }
+
+  // ---------- Übersicht (wie Excel „Detailausgaben“) ----------
+  var uZu = {};
+  function uebJahre() {
+    var alt = $('uJahr').value;
+    $('uJahr').innerHTML = jahre().map(function (j) { return '<option>' + j + '</option>'; }).join('');
+    $('uJahr').value = alt || String(new Date().getFullYear());
+  }
+  $('uJahr').onchange = $('uLeer').onchange = $('uNurBereiche').onchange = function () { uZu = {}; uebersicht(); };
+  function zelle(v, attr, cls) {
+    var n = Math.abs(v) < 0.005;
+    return '<td class="' + (cls || '') + (n ? ' null' : attr ? ' klick' : '') + '"' + (n ? '' : (attr || '')) + '>' + (n ? '–' : eur.format(v).replace('€', '').replace(/\s/g, '')) + '</td>';
+  }
+  function uebersicht() {
+    var J = $('uJahr').value, leer = $('uLeer').checked, nurB = $('uNurBereiche').checked;
+    var bs = D.buchungen.filter(function (b) { return b.datum.slice(0, 4) === J; });
+    var w = {}; // w[typ][kategorie][monat]
+    bs.forEach(function (b) {
+      var m = monat(b) - 1; w[b.typ] = w[b.typ] || {};
+      var r = w[b.typ][b.kategorie] = w[b.typ][b.kategorie] || new Array(12).fill(0);
+      r[m] += b.betrag;
+    });
+    function reihe(t, k) { return (w[t] && w[t][k]) || new Array(12).fill(0); }
+    function sum(a) { return a.reduce(function (x, y) { return x + y; }, 0); }
+    function plus(a, b) { return a.map(function (v, i) { return v + b[i]; }); }
+    function zeileHtml(name, werte, cls, attrFn, ersteCls) {
+      var h = '<tr class="' + (cls || '') + '"><td class="' + (ersteCls || '') + '" title="' + esc(name) + '">' + esc(name) + '</td>';
+      werte.forEach(function (v, i) { h += zelle(v, attrFn ? attrFn(i + 1) : ''); });
+      return h + zelle(sum(werte), attrFn ? attrFn(0) : '', 'ges') + zelle(sum(werte) / 12, '', '') + '</tr>';
+    }
+    function attr(t, k, bereich) { return function (m) { return ' data-t="' + t + '" data-m="' + m + '"' + (bereich ? ' data-b="' + esc(bereich) + '"' : ' data-k="' + esc(k) + '"'); }; }
+    var html = '<thead><tr><th>' + esc(J) + '</th>' + MK.map(function (m) { return '<th>' + m + '</th>'; }).join('') + '<th>Gesamt</th><th>Ø Monat</th></tr></thead><tbody>';
+
+    // Einnahmen
+    var eKats = D.alleKat.filter(function (k) { return k.typ === 'E'; }).map(function (k) { return k.name; });
+    Object.keys(w.E || {}).forEach(function (k) { if (eKats.indexOf(k) < 0) eKats.push(k); });
+    var eSum = new Array(12).fill(0);
+    html += '<tr class="abschnitt"><td>Einnahmen</td><td colspan="14"></td></tr>';
+    eKats.forEach(function (k) {
+      var r = reihe('E', k); eSum = plus(eSum, r);
+      if (!nurB && (leer || sum(r.map(Math.abs)) >= 0.005)) html += zeileHtml(k, r, '', attr('E', k), 'k');
+    });
+    html += zeileHtml('Einnahmen gesamt', eSum, 'summe');
+
+    // Ausgaben nach Bereich
+    var bereichListe = [], bk = {};
+    D.alleKat.forEach(function (k) { if (k.typ !== 'A') return; if (!bk[k.gruppe]) { bk[k.gruppe] = []; bereichListe.push(k.gruppe); } bk[k.gruppe].push(k.name); });
+    Object.keys(w.A || {}).forEach(function (k) {
+      if (!gruppeVon[k.toLowerCase()]) { if (!bk['Ohne Zuordnung']) { bk['Ohne Zuordnung'] = []; bereichListe.push('Ohne Zuordnung'); } bk['Ohne Zuordnung'].push(k); }
+    });
+    var aSum = new Array(12).fill(0);
+    html += '<tr class="abschnitt"><td>Ausgaben</td><td colspan="14"></td></tr>';
+    bereichListe.forEach(function (g) {
+      var gs = new Array(12).fill(0), kz = '';
+      bk[g].forEach(function (k) {
+        var r = reihe('A', k); gs = plus(gs, r);
+        if (leer || sum(r.map(Math.abs)) >= 0.005) kz += zeileHtml(k, r, '', attr('A', k), 'k');
+      });
+      aSum = plus(aSum, gs);
+      if (!leer && sum(gs.map(Math.abs)) < 0.005) return;
+      var zu = nurB || uZu[g];
+      html += zeileHtml((zu ? '▸ ' : '▾ ') + g, gs, 'ber', attr('A', null, g)).replace('<td class="" title', '<td class="" data-zu="' + esc(g) + '" title');
+      if (!zu) html += kz;
+    });
+    html += zeileHtml('Ausgaben gesamt', aSum, 'summe');
+    var saldo = eSum.map(function (v, i) { return v - aSum[i]; });
+    var sz = zeileHtml('Saldo', saldo, 'saldo');
+    html += sz + '</tbody>';
+    $('uTabelle').innerHTML = html;
+    // Saldo einfärben
+    var sZeile = $('uTabelle').querySelector('tr.saldo');
+    Array.prototype.forEach.call(sZeile.children, function (td, i) {
+      if (!i) return; var v = i <= 12 ? saldo[i - 1] : i === 13 ? sum(saldo) : sum(saldo) / 12;
+      if (Math.abs(v) >= 0.005) td.style.color = v >= 0 ? 'var(--pos)' : 'var(--neg)';
+    });
+    $('uTabelle').querySelectorAll('td.klick').forEach(function (td) {
+      td.onclick = function () {
+        var t = td.dataset.t, m = Number(td.dataset.m), k = td.dataset.k, g = td.dataset.b;
+        var liste = bs.filter(function (b) {
+          return b.typ === t && (!m || monat(b) === m) && (g ? (gruppeVon[b.kategorie.toLowerCase()] || 'Ohne Zuordnung') === g : b.kategorie === k);
+        }).sort(neuesteZuerst);
+        letzteUebersicht = function () { td.onclick(); };
+        zeigeListe(g ? 'Bereich: ' + g : k, (m ? MONATE[m - 1] + ' ' : '') + J, liste);
+      };
+    });
+    $('uTabelle').querySelectorAll('td[data-zu]').forEach(function (td) {
+      td.onclick = function () { if (nurB) return; uZu[td.dataset.zu] = !uZu[td.dataset.zu]; uebersicht(); };
+    });
   }
 
   function zeigeBuchung(b, zurueck) {
@@ -997,6 +1133,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     katAufteilen(); zeigeZuletzt(); baueTexte();
     if (!$('seite-dashboard').hidden) dashboard();
     if (!$('seite-suche').hidden) suchen();
+    if (!$('seite-uebersicht').hidden) uebersicht();
   }
   function bearbeiten(b, zurueck) {
     var html = '<div class="segment" id="eTyp"><button data-typ="A"' + (b.typ === 'A' ? ' class="aktiv"' : '') + '>Ausgabe</button><button data-typ="E"' + (b.typ === 'E' ? ' class="aktiv"' : '') + '>Einnahme</button></div>' +
