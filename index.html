@@ -173,11 +173,15 @@
   .knoepfe button.haupt { background: var(--accent); border-color: var(--accent); color: #fff; }
   .knoepfe button.gefahr { color: var(--neg); }
 
+  .kpis.drei { grid-template-columns: repeat(3, 1fr); }
   @media (max-width: 760px) {
+    .kpis.drei { grid-template-columns: 1fr 1fr; }
+    .kpis.drei .kpi:first-child { grid-column: 1 / -1; }
     .kpis { grid-template-columns: 1fr 1fr; }
     .kpi .v { font-size: 20px; }
     .raster { grid-template-columns: 1fr; }
     main { padding: 12px; }
+    nav button { font-size: 14px; }
   }
 </style>
 </head>
@@ -187,6 +191,7 @@
   <nav>
     <button data-seite="erfassen" class="aktiv">Erfassen</button>
     <button data-seite="dashboard">Dashboard</button>
+    <button data-seite="suche">Suche</button>
     <button data-seite="kategorien">Kategorien</button>
   </nav>
 </header>
@@ -276,6 +281,26 @@
       </div>
     </div>
   </section>
+  <section id="seite-suche" class="kats" hidden>
+    <div class="karte">
+      <input id="sText" type="search" placeholder="z. B. Billa, Tanken, Geschenk …" autocomplete="off" style="font-size:17px">
+      <div class="filter" style="margin:10px 0 0">
+        <select id="sJahr" aria-label="Jahr"></select>
+        <select id="sTyp" aria-label="Art"><option value="">Ausgaben und Einnahmen</option><option value="A">Nur Ausgaben</option><option value="E">Nur Einnahmen</option></select>
+      </div>
+      <p class="hinweis" style="margin:8px 0 0">Durchsucht Händler, Kategorie, Bereich, Notiz und Beträge (z. B. „12,30“).</p>
+    </div>
+    <div class="kpis drei" id="sKpis" hidden>
+      <div class="kpi"><div class="l">Treffer</div><div class="v num" id="sAnz"></div></div>
+      <div class="kpi"><div class="l"><span class="dot" style="background:var(--aus)"></span>Ausgaben</div><div class="v num" id="sAus"></div><div class="s" id="sAusS"></div></div>
+      <div class="kpi"><div class="l"><span class="dot" style="background:var(--ein)"></span>Einnahmen</div><div class="v num" id="sEin"></div></div>
+    </div>
+    <div class="karte" id="sErgebnis" hidden>
+      <ul class="liste" id="sListe"></ul>
+      <button class="mehr" id="sMehr" hidden>Mehr anzeigen</button>
+    </div>
+  </section>
+
   <section id="seite-kategorien" class="kats" hidden>
     <div class="karte">
       <div class="segment" id="katTypWahl">
@@ -386,7 +411,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('jahrWahl').innerHTML = jahre().map(function (j) { return '<option>' + j + '</option>'; }).join('');
     $('jahrWahl').value = String(new Date().getFullYear());
     zeitraumOptionen(true);
-    zeigeSeite({ '#dashboard': 'dashboard', '#kategorien': 'kategorien' }[location.hash] || 'erfassen');
+    zeigeSeite({ '#dashboard': 'dashboard', '#kategorien': 'kategorien', '#suche': 'suche' }[location.hash] || 'erfassen');
   }
   function zeitraumOptionen(aktuell) {
     var J = $('jahrWahl').value, zs = $('zeitraum');
@@ -404,6 +429,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('seite-erfassen').hidden = s !== 'erfassen';
     $('seite-dashboard').hidden = s !== 'dashboard';
     $('seite-kategorien').hidden = s !== 'kategorien';
+    $('seite-suche').hidden = s !== 'suche';
+    if (s === 'suche') { sucheJahre(); suchen(); setTimeout(function () { $('sText').focus(); }, 50); }
     if (s === 'dashboard') dashboard();
     if (s === 'kategorien') { katNeu(); katListe(); }
   }
@@ -615,7 +642,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
   function zeile(b) {
     return '<li data-id="' + b.id + '"><span class="t">' + esc(b.text) + (b.belege && b.belege.length ? ' <span class="clip">📎' + (b.belege.length > 1 ? b.belege.length : '') + '</span>' : '') + '</span><span class="b num ' + b.typ + '">' + (b.typ === 'E' ? '+' : '−') + eur.format(b.betrag) +
-      '</span><span class="k">' + esc(b.kategorie) + (b.split_id ? ' · geteilt' : '') + (b.notiz ? ' · ' + esc(b.notiz) : '') + '</span><span class="d num">' + datDe(b.datum) + '</span></li>';
+      '</span><span class="k">' + esc(b.kategorie) + (b.split_id ? ' · geteilt' : '') + (b.notiz ? ' · ' + esc(b.notiz) : '') + '</span><span class="d num">' + datDe(b.datum) + (b.datum.slice(0, 4) !== String(new Date().getFullYear()) ? b.datum.slice(2, 4) : '') + '</span></li>';
   }
   function zeigeZuletzt() {
     $('zuletzt').innerHTML = D.buchungen.slice().sort(function (a, b) { return (b.id || 0) - (a.id || 0); }).slice(0, 8).map(zeile).join('') || '<li class="hinweis">Noch keine Buchungen</li>';
@@ -745,6 +772,36 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('buchListe').innerHTML = bs.slice(0, listeLimit).map(zeile).join('') || '<li class="hinweis">Keine Buchungen gefunden</li>';
     $('mehr').hidden = bs.length <= listeLimit;
   }
+
+  // ---------- Suche ----------
+  var sLimit = 100;
+  function sucheJahre() {
+    var alt = $('sJahr').value;
+    $('sJahr').innerHTML = '<option value="">Alle Jahre</option>' + jahre().map(function (j) { return '<option>' + j + '</option>'; }).join('');
+    $('sJahr').value = alt;
+  }
+  function suchen() {
+    var q = $('sText').value.trim().toLowerCase(), j = $('sJahr').value, t = $('sTyp').value;
+    if (!q) { $('sKpis').hidden = $('sErgebnis').hidden = true; return; }
+    var w = q.split(/\s+/);
+    var bs = D.buchungen.filter(function (b) {
+      if (j && b.datum.slice(0, 4) !== j) return false;
+      if (t && b.typ !== t) return false;
+      var h = (b.text + ' ' + b.kategorie + ' ' + (gruppeVon[b.kategorie.toLowerCase()] || '') + ' ' + b.notiz + ' ' +
+        b.betrag.toFixed(2).replace('.', ',') + ' ' + datDe(b.datum) + b.datum.slice(0, 4)).toLowerCase();
+      return w.every(function (x) { return h.indexOf(x) >= 0; });
+    }).sort(function (a, b) { return a.datum < b.datum ? 1 : a.datum > b.datum ? -1 : (b.id || 0) - (a.id || 0); });
+    var aus = summe(bs, 'A'), ein = summe(bs, 'E'), nA = bs.filter(function (b) { return b.typ === 'A'; }).length;
+    $('sAnz').textContent = bs.length;
+    $('sAus').textContent = eur.format(aus);
+    $('sAusS').textContent = nA ? 'Ø ' + eur.format(aus / nA) + ' pro Buchung' : '';
+    $('sEin').textContent = eur.format(ein);
+    $('sKpis').hidden = false; $('sErgebnis').hidden = false;
+    $('sListe').innerHTML = bs.slice(0, sLimit).map(zeile).join('') || '<li class="hinweis">Keine Buchungen gefunden</li>';
+    $('sMehr').hidden = bs.length <= sLimit;
+  }
+  $('sText').oninput = $('sJahr').onchange = $('sTyp').onchange = function () { sLimit = 100; suchen(); };
+  $('sMehr').onclick = function () { sLimit += 200; suchen(); };
 
   // ---------- Kategorien ----------
   var katTyp = 'A', katEdit = null;
@@ -939,6 +996,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
   function nachAenderung() {
     katAufteilen(); zeigeZuletzt(); baueTexte();
     if (!$('seite-dashboard').hidden) dashboard();
+    if (!$('seite-suche').hidden) suchen();
   }
   function bearbeiten(b, zurueck) {
     var html = '<div class="segment" id="eTyp"><button data-typ="A"' + (b.typ === 'A' ? ' class="aktiv"' : '') + '>Ausgabe</button><button data-typ="E"' + (b.typ === 'E' ? ' class="aktiv"' : '') + '>Einnahme</button></div>' +
