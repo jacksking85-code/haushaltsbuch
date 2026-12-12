@@ -146,6 +146,17 @@
   .dateiknopf { display: block; width: 100%; margin-top: 12px; border: 1px dashed var(--line); border-radius: 10px; padding: 12px; text-align: center;
     color: var(--accent); font-weight: 600; cursor: pointer; background: var(--surface-1); }
   .dateiknopf input { display: none; }
+  .scanknopf { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-bottom: 14px; border: 1.5px solid var(--accent);
+    border-radius: 12px; padding: 13px; font-weight: 700; color: var(--accent); background: var(--surface-1); cursor: pointer; }
+  .scanknopf input { display: none; }
+  .scanknopf.laeuft { opacity: .6; pointer-events: none; }
+  .scanstatus { margin: -6px 0 12px; font-size: 13px; color: var(--text-secondary); }
+  .scanstatus .balken { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .scanstatus .balken i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .scanstatus.ok { color: var(--text-primary); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+  .scanstatus details { margin-top: 6px; color: var(--text-secondary); }
+  .scanstatus pre { white-space: pre-wrap; font-size: 12px; max-height: 220px; overflow-y: auto; margin: 6px 0 0; }
+  input.gescannt { border-color: #e0a800 !important; box-shadow: 0 0 0 2px rgba(224,168,0,.25); }
   .hbar[data-k] { cursor: pointer; }
 
   /* Aufteilen */
@@ -239,6 +250,10 @@
 
   <section id="seite-erfassen" class="erfassen" hidden>
     <div class="karte">
+      <label class="scanknopf" id="scanKnopf">📷 Beleg scannen und Felder ausfüllen
+        <input type="file" id="scanWahl" accept="image/*,application/pdf">
+      </label>
+      <div class="scanstatus" id="scanStatus" hidden></div>
       <div class="segment" id="typWahl">
         <button data-typ="A" class="aktiv">Ausgabe</button>
         <button data-typ="E">Einnahme</button>
@@ -383,6 +398,7 @@
 <script type="module">
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { belegText, belegAuswerten } from './beleg-scan.js';
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 (function () {
@@ -586,6 +602,57 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     return html + (grp !== null ? '</optgroup>' : '');
   }
 
+  // ---------- Beleg scannen (Texterkennung im Browser, kostenlos) ----------
+  var scanDatei = null;
+  function scanStatus(html, klasse) { var s = $('scanStatus'); s.hidden = !html; s.className = 'scanstatus' + (klasse ? ' ' + klasse : ''); s.innerHTML = html || ''; }
+  function scanZuruecksetzen() {
+    scanDatei = null; scanStatus('');
+    ['betrag', 'text', 'datum', 'kategorie'].forEach(function (id) { $(id).classList.remove('gescannt'); });
+  }
+  ['betrag', 'text', 'datum', 'kategorie'].forEach(function (id) { $(id).addEventListener('input', function () { $(id).classList.remove('gescannt'); }); });
+  function bekannteHaendler() {
+    var z = {};
+    D.buchungen.forEach(function (b) { if (b.typ === 'A' && b.text) z[b.text] = (z[b.text] || 0) + 1; });
+    return Object.keys(z).map(function (t) { return { text: t, anzahl: z[t] }; });
+  }
+  $('scanWahl').onchange = async function () {
+    var datei = $('scanWahl').files[0];
+    $('scanWahl').value = '';
+    if (!datei) return;
+    scanZuruecksetzen();
+    $('scanKnopf').classList.add('laeuft');
+    scanStatus('<span id="scanText">Beleg wird gelesen …</span><div class="balken"><i id="scanBalken"></i></div>');
+    try {
+      var text = await belegText(datei, function (t, anteil) {
+        if (!$('scanText')) return;
+        $('scanText').textContent = t; $('scanBalken').style.width = Math.round((anteil || 0) * 100) + '%';
+      });
+      var e = belegAuswerten(text, bekannteHaendler(), heute());
+      if (typ !== 'A') document.querySelector('#typWahl button[data-typ="A"]').click();
+      if (splitAktiv) splitAus();
+      var erkannt = [];
+      if (e.betrag) { $('betrag').value = e.betrag.toFixed(2).replace('.', ','); $('betrag').classList.add('gescannt'); erkannt.push(eur.format(e.betrag)); }
+      if (e.datum) { $('datum').value = e.datum; $('datum').classList.add('gescannt'); erkannt.push(datDe(e.datum) + e.datum.slice(0, 4)); }
+      if (e.haendler) {
+        $('text').value = e.haendler.text; $('text').classList.add('gescannt');
+        $('kategorie').value = ''; vorschlagen();
+        if ($('kategorie').value) $('kategorie').classList.add('gescannt');
+        erkannt.unshift(e.haendler.text);
+      }
+      scanDatei = datei; belegKnopfText();
+      var fehlt = [];
+      if (!e.betrag) fehlt.push('Betrag'); if (!e.datum) fehlt.push('Datum (steht auf heute)'); if (!e.haendler) fehlt.push('Händler');
+      if (!$('kategorie').value) fehlt.push('Kategorie');
+      scanStatus('<b>' + (erkannt.length ? 'Erkannt: ' + esc(erkannt.join(' · ')) : 'Leider nichts Brauchbares erkannt.') + '</b><br>' +
+        'Gelb markierte Felder bitte kurz prüfen.' + (fehlt.length ? ' Bitte noch ergänzen: ' + esc(fehlt.join(', ')) + '.' : '') +
+        ' Der Beleg wird beim Speichern angehängt.' +
+        '<details><summary>Erkannten Text anzeigen</summary><pre>' + esc(text.trim() || '(kein Text)') + '</pre></details>', 'ok');
+      if (!e.betrag) $('betrag').focus();
+    } catch (err) {
+      scanStatus('Beleg konnte nicht gelesen werden: ' + esc(err.message || err) + '. Bitte Felder von Hand ausfüllen.', 'ok');
+    } finally { $('scanKnopf').classList.remove('laeuft'); }
+  };
+
   // ---------- Aufteilen ----------
   var splitAktiv = false;
   function splitZeile(kat, betrag) {
@@ -658,7 +725,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     var neu = r2.data.map(function (b) { b.betrag = Number(b.betrag); b.notiz = b.notiz || ''; b.belege = b.belege || []; return b; });
     D.buchungen = D.buchungen.concat(neu); letzte = neu;
     var dateien = Array.prototype.slice.call($('belegWahl').files);
-    $('belegWahl').value = ''; belegKnopfText();
+    if (scanDatei) dateien.unshift(scanDatei);
+    $('belegWahl').value = ''; scanZuruecksetzen(); belegKnopfText();
     if (dateien.length) belegeHochladen(neu, dateien).then(function () { zeigeZuletzt(); }).catch(function (e) { toast('Beleg konnte nicht gespeichert werden: ' + e.message, true); });
     $('betrag').value = ''; $('notiz').value = ''; $('text').value = ''; $('kategorie').value = '';
     if (splitAktiv) splitAus();
@@ -1237,7 +1305,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     dateienFreigeben(pfade, []);
   }
   function belegKnopfText() {
-    var n = $('belegWahl').files.length;
+    var n = $('belegWahl').files.length + (scanDatei ? 1 : 0);
     $('belegWahlKnopf').firstChild.textContent = n ? '📎 ' + n + (n === 1 ? ' Beleg' : ' Belege') + ' ausgewählt (tippen zum Ändern)' : '📎 Beleg anhängen (Foto oder PDF, optional)';
   }
   $('belegWahl').onchange = belegKnopfText;
