@@ -720,8 +720,22 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     $('speichern').disabled = true; $('speichern').textContent = 'Speichert …';
     var splitId = teile.length > 1 ? (crypto.randomUUID ? crypto.randomUUID() : null) : null;
     var zeilen = teile.map(function (t) { return { datum: kopf.datum, typ: kopf.typ, betrag: t.betrag, text: kopf.text, kategorie: t.kategorie, notiz: kopf.notiz || null, split_id: splitId }; });
-    var r2 = await sb.from('buchungen').insert(zeilen).select('id,datum,typ,betrag,text,kategorie,notiz,belege,split_id');
-    if (r2.error) { fehler('Speichern fehlgeschlagen: ' + r2.error.message); return fertig(); }
+    var spalten = 'id,datum,typ,betrag,text,kategorie,notiz,belege,split_id';
+    var maxId = D.buchungen.reduce(function (m, b) { return b.id > m ? b.id : m; }, 0);
+    var r2 = await sb.from('buchungen').insert(zeilen).select(spalten);
+    if (r2.error && netzFehler(r2.error)) {
+      // Verbindung kurz weg: Die Antwort kann verloren gehen, obwohl die Buchung schon in der Datenbank ist.
+      // Erst nachsehen, ob sie angekommen ist, und nur sonst noch einmal senden (verhindert doppelte Buchungen).
+      $('speichern').textContent = 'Prüft Verbindung …';
+      await warte(1500);
+      var da = await schonGespeichert(zeilen, maxId, spalten);
+      if (da) r2 = { data: da, error: null };
+      else if (da === null) r2 = await sb.from('buchungen').insert(zeilen).select(spalten);
+    }
+    if (r2.error) {
+      fehler(netzFehler(r2.error) ? 'Keine Verbindung zur Datenbank. Bitte Internet prüfen und noch einmal auf „Speichern“ tippen.' : 'Speichern fehlgeschlagen: ' + r2.error.message);
+      return fertig();
+    }
     var neu = r2.data.map(function (b) { b.betrag = Number(b.betrag); b.notiz = b.notiz || ''; b.belege = b.belege || []; return b; });
     D.buchungen = D.buchungen.concat(neu); letzte = neu;
     var dateien = Array.prototype.slice.call($('belegWahl').files);
@@ -736,6 +750,18 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     function fertig() { $('speichern').disabled = false; $('speichern').textContent = 'Speichern'; }
   };
   function fehler(t) { $('fehler').textContent = t; }
+  function netzFehler(e) { return /Failed to fetch|NetworkError|Load failed|network/i.test((e && e.message) || ''); }
+  function warte(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  // Sucht nach einem Verbindungsabbruch die eben gesendeten Zeilen. Liefert die Zeilen, [] -> nicht da (null), oder false bei weiterhin keiner Verbindung.
+  async function schonGespeichert(zeilen, maxId, spalten) {
+    var z = zeilen[0];
+    var r = await sb.from('buchungen').select(spalten).gt('id', maxId).eq('datum', z.datum).eq('typ', z.typ).eq('text', z.text).order('id');
+    if (r.error) return false;
+    var treffer = r.data.filter(function (b) {
+      return zeilen.some(function (x) { return x.kategorie === b.kategorie && Math.abs(Number(b.betrag) - x.betrag) < 0.005 && (b.split_id || null) === (x.split_id || null); });
+    });
+    return treffer.length >= zeilen.length ? treffer.slice(-zeilen.length) : null;
+  }
 
   var toastTimer;
   function toast(t, ohneUndo) {
