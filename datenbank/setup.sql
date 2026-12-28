@@ -45,6 +45,12 @@ drop policy if exists "eigene Buchungen" on public.buchungen;
 create policy "eigene Buchungen" on public.buchungen for all to authenticated
   using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
+-- Tabellenrechte für angemeldete Benutzer (neue Supabase-Projekte vergeben sie nicht mehr automatisch).
+-- Nicht angemeldete Besucher (anon) bekommen keinen Zugriff.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.kategorien, public.buchungen to authenticated;
+revoke all on public.kategorien, public.buchungen from anon;
+
 -- 3) Speicher für Belege (Fotos/PDFs, max. 10 MB, nicht öffentlich)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('belege', 'belege', false, 10485760,
