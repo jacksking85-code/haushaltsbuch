@@ -84,6 +84,7 @@ In Supabase: **Authentication** > **URL Configuration** > bei **Site URL** deine
 - **Kosten:** Supabase und GitHub sind in dieser Größe kostenlos.
 - **Pause bei Nicht-Nutzung:** Kostenlose Supabase-Projekte werden nach etwa einer Woche ohne Nutzung pausiert.
   Wer regelmäßig bucht, merkt davon nichts. Falls die App „Fehler beim Laden“ zeigt: bei Supabase anmelden und beim Projekt **Restore** klicken.
+- **Beleg scannen:** Unter „Erfassen“ liest „📷 Beleg scannen“ Betrag, Datum und Händler aus einem Foto oder PDF. Die Kategorie schlägt die App vor, sobald beim selben Händler schon einmal gebucht wurde.
 - **Kategorien anpassen:** In der App unter **Kategorien** kannst du Kategorien anlegen, umbenennen, verschieben oder ausblenden.
 - **„Fast geschafft! … nicht mit deiner Datenbank verbunden“:** Dann stehen in `config.js` noch die Platzhalter.
   Auf GitHub die Datei `config.js` anklicken, rechts auf den Stift klicken, Werte eintragen, **Commit changes**.
